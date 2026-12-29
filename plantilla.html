@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Observatori de dades: habitatge</title>
+<title>Observatori de dades de Catalunya</title>
 <style>
 :root{--fons:#faf9f6;--text:#1d1d1b;--suau:#6b6a65;--linia:#dedbd2;--accent:#a3311f;--caixa:#fff}
 @media(prefers-color-scheme:dark){:root{--fons:#161615;--text:#ecebe6;--suau:#a09e97;--linia:#38372f;--accent:#f08a75;--caixa:#1f1f1d}}
@@ -20,6 +20,8 @@ article h2{font-size:1rem;margin:0}
 svg{width:100%;height:120px;display:block}
 .avis{border-left:3px solid var(--accent);padding-left:10px}
 table{border-collapse:collapse;font-size:.9rem;width:100%}td,th{text-align:right;padding:3px 8px;border-bottom:1px solid var(--linia)}td:first-child,th:first-child{text-align:left}
+button[aria-pressed=true]{background:var(--accent);color:var(--fons);border-color:var(--accent)}
+#r-min{min-width:0;flex:none;width:80px}.ample{overflow-x:auto;margin-bottom:12px}#r-files tr[data-codi]{cursor:pointer}#r-files tr[data-codi]:hover{color:var(--accent)}
 #noves{background:var(--caixa);border:1px solid var(--accent);border-radius:8px;padding:12px 16px;margin-top:16px}
 #noves h2{margin:0 0 6px;font-size:1rem}#noves ul{margin:6px 0;padding-left:20px;max-height:220px;overflow:auto}
 button{cursor:pointer}article{cursor:pointer}article:hover{border-color:var(--accent)}
@@ -31,16 +33,40 @@ dialog::backdrop{background:#0009}
 </head>
 <body>
 <main>
-<h1>Observatori de dades: habitatge</h1>
+<h1>Observatori de dades de Catalunya</h1>
 <p class="suau" id="estat">Carregant…</p>
 <section id="noves">
   <h2>Dades noves</h2>
   <ul id="novetats"></ul>
   <details><summary>Darrer període disponible de cada indicador</summary><ul id="ultimes"></ul></details>
 </section>
+<nav class="filtres"><button id="v-fitxa" aria-pressed="true">Fitxa per territori</button><button id="v-rank" aria-pressed="false">Rànquing</button><button id="v-portal" aria-pressed="false">Portal Transparència</button></nav>
+<section id="portal" hidden>
+  <div class="filtres">
+    <input id="p-cerca" placeholder="Cerca un conjunt de dades…" aria-label="Cerca">
+    <select id="p-cat" aria-label="Categoria"></select>
+  </div>
+  <p class="suau" id="p-info"></p>
+  <div class="ample"><table id="p-files"></table></div>
+  <button id="p-mes">Mostra'n més</button>
+</section>
+<section id="ranquing" hidden>
+  <div class="filtres">
+    <select id="r-taula" aria-label="Indicador"></select>
+    <select id="r-nivell" aria-label="Nivell"><option value="mun">Municipis</option><option value="com">Comarques</option></select>
+    <select id="r-ordre" aria-label="Ordre"></select>
+    <label>Mínim <input id="r-min" type="number" min="0" value="20"></label>
+    <button id="r-csv">Baixa CSV</button>
+  </div>
+  <p class="suau" id="r-info"></p>
+  <div class="ample"><table id="r-files"></table></div>
+  <button id="r-mes">Mostra'ls tots</button>
+</section>
+<div id="fitxa">
 <div class="filtres">
   <input id="cerca" list="llista" placeholder="Cerca un municipi, comarca, Catalunya…" aria-label="Territori">
   <datalist id="llista"></datalist>
+  <select id="tema" aria-label="Tema"></select>
   <select id="indicador" aria-label="Indicador"></select>
   <label>Des de <select id="des"></select></label>
   <label>Fins a <select id="fins"></select></label>
@@ -48,6 +74,7 @@ dialog::backdrop{background:#0009}
 </div>
 <h2 id="titol"></h2>
 <div id="series"></div>
+</div>
 <dialog id="detall"></dialog>
 </main>
 <script>
@@ -60,13 +87,16 @@ const etiqueta = t => t.nom + (t.nivell==="com" ? " (comarca)" : t.nivell==="mun
 const NS="http://www.w3.org/2000/svg";
 function svgel(tag, attrs, text){const e=document.createElementNS(NS,tag); for(const k in attrs)e.setAttribute(k,attrs[k]); if(text!=null)e.textContent=text; return e}
 const signe = x => (x>0?"+":"")+fmt(x)+" %";
+const canvi = r => r.dif===undefined ? signe(r.pct) : (r.dif>0?"+":"")+fmt(r.dif)+" punts";
 // Variació respecte del mateix període de l'any anterior (calculada sobre tota la sèrie).
 function variacio(s, periode, valor){
-  if(s.unitat==="%") return null;
   const abans=(Number(periode.slice(0,4))-1)+periode.slice(4), p=s.punts.find(p=>p[0]===abans);
-  if(!p||!p[1]) return null;
+  if(!p) return null;
+  // Els percentatges es comparen en punts, no en percentatge del percentatge.
+  if(s.unitat==="%") return {dif:valor-p[1], base:p[1], periode:abans};
+  if(!p[1]) return null;
   return {pct:(valor-p[1])/p[1]*100, base:p[1], periode:abans,
-          petita:(s.unitat==="habitatges"||s.unitat==="contractes")&&p[1]<20};
+          petita:["habitatges","contractes","persones"].includes(s.unitat)&&p[1]<20};
 }
 const enRang = s => s.punts.filter(p=>{const a=p[0].slice(0,4); return a>=$("des").value && a<=$("fins").value});
 
@@ -113,23 +143,32 @@ function detall(s){
   t.append(cap);
   for(const [p,n] of [...punts].reverse()){
     const r=variacio(s,p,n), tr=el("tr");
-    tr.append(el("td",p), el("td",fmt(n)), el("td",r?signe(r.pct)+(r.petita?" (base petita)":""):"–"), el("td",r?fmt(r.base):"–"));
+    tr.append(el("td",p), el("td",fmt(n)), el("td",r?canvi(r)+(r.petita?" (base petita)":""):"–"), el("td",r?fmt(r.base):"–"));
     t.append(tr);
   }
   d.replaceChildren(tanca, el("h2",`${s.nom} · ${actual.nom}`), lectura, graficGran(punts,s.unitat,lectura), t, baixa, " ", enllac(s));
   d.showModal(); d.scrollTop=0;
 }
+const visibles = () => series.filter(s=>(!$("tema").value||s.tema===$("tema").value) &&
+  (!$("indicador").value||s.nom===$("indicador").value));
+function omple(){
+  const abans=$("indicador").value;
+  const noms=series.filter(s=>!$("tema").value||s.tema===$("tema").value).map(s=>s.nom);
+  $("indicador").replaceChildren(new Option("Tots els indicadors",""), ...noms.map(n=>new Option(n,n)));
+  if(noms.includes(abans)) $("indicador").value=abans;
+}
 function pinta(){
   const caixa=$("series"); caixa.replaceChildren();
-  const tria=$("indicador").value;
-  for(const s of series.filter(s=>!tria||s.nom===tria)){
+  let tema="";
+  for(const s of visibles()){
     const punts=enRang(s); if(!punts.length) continue;
+    if(s.tema!==tema){tema=s.tema; caixa.append(el("h3",tema))}
     const a=el("article"), [periode,valor]=punts[punts.length-1];
     a.append(el("h2",s.nom));
     const x=el("div"); x.append(el("span",fmt(valor)+" "+s.unitat,"xifra"), el("span"," · "+periode,"suau")); a.append(x);
     const r=variacio(s,periode,valor);
     if(r){
-      a.append(el("div",`${signe(r.pct)} respecte de ${r.periode} (${fmt(r.base)})`));
+      a.append(el("div",`${canvi(r)} respecte de ${r.periode} (${fmt(r.base)})`));
       if(r.petita) a.append(el("div","Atenció: base petita, el percentatge pot enganyar.","avis"));
     }
     if(punts.length>1) a.append(grafic(punts), el("small",`${punts[0][0]} – ${periode}`));
@@ -145,7 +184,10 @@ async function tria(t){
   const anys=[...new Set(series.flatMap(s=>s.punts.map(p=>p[0].slice(0,4))))].sort();
   for(const id of ["des","fins"]) $(id).replaceChildren(...anys.map(a=>new Option(a,a)));
   $("des").value=anys[0]; $("fins").value=anys[anys.length-1];
-  $("indicador").replaceChildren(new Option("Tots els indicadors",""), ...series.map(s=>new Option(s.nom,s.nom)));
+  const triat=$("tema").value, temes=[...new Set(series.map(s=>s.tema))];
+  $("tema").replaceChildren(new Option("Tots els temes",""), ...temes.map(n=>new Option(n,n)));
+  if(temes.includes(triat)) $("tema").value=triat;
+  omple();
   pinta();
 }
 $("cerca").addEventListener("change",e=>{
@@ -154,12 +196,99 @@ $("cerca").addEventListener("change",e=>{
   if(t) tria(t);
 });
 $("indicador").addEventListener("change",pinta);
+$("tema").addEventListener("change",()=>{omple(); pinta()});
 for(const id of ["des","fins"]) $(id).addEventListener("change",()=>{
   if($("des").value>$("fins").value) $(id==="des"?"fins":"des").value=$(id).value;
   pinta();
 });
-$("csv").addEventListener("click",()=>{const tria=$("indicador").value;
-  csv(series.filter(s=>!tria||s.nom===tria),`habitatge-${actual.codi}.csv`)});
+$("csv").addEventListener("click",()=>csv(visibles(),`dades-${actual.codi}.csv`));
+let taules=[], tots=false;
+function vista(quina){
+  for(const [id,v] of [["fitxa","v-fitxa"],["ranquing","v-rank"],["portal","v-portal"]]){
+    $(id).hidden=id!==quina; $(v).setAttribute("aria-pressed",id===quina);
+  }
+}
+$("v-fitxa").onclick=()=>vista("fitxa");
+$("v-rank").onclick=()=>vista("ranquing");
+$("v-portal").onclick=()=>vista("portal");
+let portal=[], quants=50;
+function pintaPortal(){
+  const q=$("p-cerca").value.trim().toLowerCase(), c=$("p-cat").value;
+  const f=portal.filter(d=>(!c||d.categoria===c)&&(!q||(d.nom+" "+d.id).toLowerCase().includes(q)));
+  $("p-info").textContent=`${f.length} conjunts, primer els actualitzats més recentment. `+
+    "La data diu quan s'ha tocat el fitxer, no quin període cobreixen les dades.";
+  const cap=el("tr");
+  for(const n of ["Conjunt de dades","Categoria","Codi","Actualitzat"]) cap.append(el("th",n));
+  $("p-files").replaceChildren(cap);
+  for(const d of f.slice(0,quants)){
+    const tr=el("tr"), td=el("td"), l=el("a",(d.nou?"NOU · ":"")+d.nom);
+    l.href=d.url; l.target="_blank"; l.rel="noopener"; td.append(l);
+    tr.append(td, el("td",d.categoria), el("td",d.id), el("td",d.dades));
+    $("p-files").append(tr);
+  }
+  $("p-mes").hidden=f.length<=quants;
+}
+for(const id of ["p-cerca","p-cat"]) $(id).addEventListener("input",()=>{quants=50; pintaPortal()});
+$("p-mes").onclick=()=>{quants+=100; pintaPortal()};
+(async()=>{
+  portal=await (await fetch("portal.json",{cache:"no-cache"})).json();
+  const cats=[...new Set(portal.map(d=>d.categoria))].sort();
+  $("p-cat").replaceChildren(new Option("Totes les categories",""), ...cats.map(c=>new Option(c,c)));
+  pintaPortal();
+})().catch(e=>{$("p-info").textContent="No s'ha pogut carregar el catàleg: "+e.message});
+function filesRanquing(){
+  const t=taules[$("r-taula").value], ordre=$("r-ordre").value, min=Number($("r-min").value)||0;
+  let f=t.files.filter(x=>x.nivell===$("r-nivell").value);
+  // El mínim evita percentatges enganyosos; no s'aplica quan s'ordena per volum.
+  if(ordre==="puja") f=f.filter(x=>x.pes>=min&&x.pct>0).sort((a,b)=>b.pct-a.pct);
+  else if(ordre==="baixa") f=f.filter(x=>x.pes>=min&&x.pct!==null&&x.pct<0).sort((a,b)=>a.pct-b.pct);
+  else f=[...f].sort((a,b)=>ordre==="mes"?b.valor-a.valor:a.valor-b.valor);
+  return f;
+}
+function pintaRanquing(){
+  const t=taules[$("r-taula").value]; if(!t) return;
+  const f=filesRanquing(), taula=$("r-files"), ordre=$("r-ordre").value;
+  $("r-info").textContent=`${t.periode} comparat amb ${t.periode_base}. ${f.length} territoris. `+
+    (ordre==="puja"||ordre==="baixa" ? `${t.pes}: ${$("r-min").value||0}.`
+      : "Ordenat per volum total, sense aplicar el mínim; la mida del territori hi pesa molt.");
+  const cap=el("tr");
+  for(const n of ["Territori","Ara ("+t.unitat+")","Abans","Variació"]) cap.append(el("th",n));
+  taula.replaceChildren(cap);
+  f.slice(0,tots?f.length:20).forEach((x,i)=>{
+    const tr=el("tr"); tr.dataset.codi=x.codi;
+    tr.append(el("td",`${i+1}. ${x.nom}`), el("td",fmt(x.valor)), el("td",fmt(x.base)), el("td",x.pct===null?"–":signe(x.pct)));
+    tr.onclick=()=>{vista("fitxa"); const terr=index.territoris.find(y=>y.codi===x.codi); $("cerca").value=etiqueta(terr); tria(terr)};
+    taula.append(tr);
+  });
+  $("r-mes").hidden=tots||f.length<=20;
+}
+function preparaRanquing(){
+  const t=taules[$("r-taula").value];
+  const com=t.files.some(x=>x.nivell==="com");
+  $("r-nivell").options[1].disabled=!com; if(!com) $("r-nivell").value="mun";
+  const abans=$("r-ordre").value;
+  const opcions=[["puja","Qui puja més"],["baixa","Qui baixa més"]];
+  if(t.volum) opcions.push(["mes","On se'n fan més"],["menys","On se'n fan menys"]);
+  $("r-ordre").replaceChildren(...opcions.map(([v,n])=>new Option(n,v)));
+  if(opcions.some(o=>o[0]===abans)) $("r-ordre").value=abans;
+  tots=false; pintaRanquing();
+}
+$("r-taula").onchange=preparaRanquing;
+for(const id of ["r-nivell","r-ordre","r-min"]) $(id).addEventListener("input",()=>{tots=false; pintaRanquing()});
+$("r-mes").onclick=()=>{tots=true; pintaRanquing()};
+$("r-csv").onclick=()=>{
+  const t=taules[$("r-taula").value], q=s=>`"${String(s??"").replaceAll('"','""')}"`;
+  const files=[["posicio","codi","territori","indicador","periode","valor","periode_base","base","variacio_pct"],
+    ...filesRanquing().map((x,i)=>[i+1,x.codi,x.nom,t.titol,t.periode,x.valor,t.periode_base,x.base,x.pct])];
+  const a=el("a"); a.href=URL.createObjectURL(new Blob(["\ufeff"+files.map(f=>f.map(q).join(",")).join("\n")],{type:"text/csv"}));
+  a.download="ranquing-habitatge.csv"; a.click();
+};
+(async()=>{
+  taules=await (await fetch("ranquing.json",{cache:"no-cache"})).json();
+  $("r-taula").replaceChildren(...taules.map((t,i)=>new Option(t.titol,i)));
+  if(taules.length) preparaRanquing();
+})().catch(e=>{$("r-info").textContent="No s'ha pogut carregar el rànquing: "+e.message});
+
 (async()=>{
   index=await (await fetch("index.json",{cache:"no-cache"})).json();
   $("estat").textContent="Última revisió de les fonts: "+new Date(index.actualitzat).toLocaleString("ca-ES")+

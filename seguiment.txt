@@ -1,0 +1,9 @@
+# De què vols rebre avís per correu. Una línia per cada cosa:
+#   - el codi d'un conjunt de dades (surt al final de la seva adreça, p. ex. j8h8-vxug)
+#   - el nom d'una categoria sencera, tal com surt al web (p. ex. Habitatge)
+#   - la paraula "nous", per saber quan es publica un conjunt que no hi era
+# Una categoria sencera pot generar avisos cada dia.
+
+nous
+j8h8-vxug    # habitatges iniciats i acabats
+qww9-bvhh    # lloguer per municipi

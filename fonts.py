@@ -57,10 +57,11 @@ def codi_municipi(fila):
     return str(fila.get("codi_ine") or "").zfill(5)[:5]
 
 
-def obs(indicador, nom, unitat, territori, territori_nom, nivell, periode, valor, font, url):
+def obs(indicador, nom, unitat, territori, territori_nom, nivell, periode, valor, font, url,
+        tema="Habitatge"):
     return dict(indicador=indicador, nom=nom, unitat=unitat, territori=territori,
                 territori_nom=territori_nom, nivell=nivell, periode=periode,
-                valor=valor, font=font, url=url, tema="Habitatge")
+                valor=valor, font=font, url=url, tema=tema)
 
 
 # --- Generalitat: habitatges iniciats i acabats ---------------------------
@@ -95,6 +96,22 @@ def obra_nova(files=None):
                     sortida.append(obs(f"{tipus}_trim", f"Habitatges {tipus} (trimestre)",
                                        "habitatges", codi_municipi(f), f.get("municipi", "?"),
                                        "mun", f"{any_}-T{t}", v, font, url))
+    comarques = {}
+    for f in files:
+        codi = str(f.get("codi_comarca_2023") or "")
+        if not codi:
+            continue
+        any_ = str(f["any"])[:4]
+        for tipus in ("iniciats", "acabats"):
+            for t, sufix in TRIMESTRES.items():
+                v = num(f.get(f"{tipus}_{sufix}"))
+                if v is not None and (tipus, any_, t) in publicats:
+                    clau = (codi.zfill(2), f.get("comarca_2023", codi), tipus, any_, t)
+                    comarques[clau] = comarques.get(clau, 0) + v
+    for (codi, nom_c, tipus, any_, t), v in sorted(comarques.items()):
+        sortida.append(obs(f"{tipus}_trim", f"Habitatges {tipus} (trimestre)", "habitatges",
+                           "C" + codi, nom_c, "com", f"{any_}-T{t}", v,
+                           font + " (suma de municipis)", url))
     return sortida
 
 
@@ -165,25 +182,104 @@ def ipv(series=None):
     return sortida
 
 
+# --- INE: atur (EPA) i preus (IPC) -----------------------------------------
+INE = "https://servicios.ine.es/wstempus/js/ES/DATOS_TABLA"
+LLOCS = {"Cataluña": ("CAT", "Catalunya", "cat"), "Nacional": ("ES", "Espanya", "es"),
+         "Total Nacional": ("ES", "Espanya", "es")}
+
+
+def parts_nom(s):
+    return [t.strip() for t in s["Nombre"].split(". ") if t.strip(" .")]
+
+
+def atur_epa(series=None):
+    series = baixa_json(f"{INE}/65334?nult=80") if series is None else series
+    edats = {"Total": ("total", "total"), "Menores de 25 años": ("joves", "menors de 25 anys")}
+    sortida = []
+    for s in series:
+        parts = [p.rstrip(". ") for p in parts_nom(s)]
+        lloc = next((p for p in parts if p in LLOCS), None)
+        edat = next((p for p in parts if p in edats), None)
+        if not (lloc and edat and "Ambos sexos" in parts and "Tasa de paro de la población" in parts):
+            continue
+        codi, nom_t, nivell = LLOCS[lloc]
+        clau, etiqueta = edats[edat]
+        for d in s["Data"]:
+            if d.get("Valor") is None:
+                continue
+            data = datetime.fromtimestamp(d["Fecha"] / 1000, timezone.utc) + timedelta(days=1)
+            sortida.append(obs(f"epa_atur_{clau}", f"Taxa d'atur ({etiqueta})", "%", codi, nom_t,
+                               nivell, f"{data.year}-T{(data.month - 1) // 3 + 1}",
+                               float(d["Valor"]), "INE: EPA",
+                               "https://www.ine.es/jaxiT3/Tabla.htm?t=65334", "Treball"))
+    return sortida
+
+
+def ipc(series=None):
+    series = baixa_json(f"{INE}/76136?nult=150") if series is None else series
+    grups = {"Índice general": ("general", "general"),
+             "Alimentos y bebidas no alcohólicas": ("aliments", "aliments"),
+             "Vivienda, agua, electricidad, gas y otros combustibles":
+                 ("llar", "habitatge i subministraments"),
+             "Transporte": ("transport", "transport")}
+    sortida = []
+    for s in series:
+        parts = [p.rstrip(". ") for p in parts_nom(s)]
+        if len(parts) != 3 or parts[2] != "Variación anual":
+            continue
+        lloc, grup = parts[0], parts[1]
+        if lloc not in LLOCS or grup not in grups:
+            continue
+        codi, nom_t, nivell = LLOCS[lloc]
+        clau, etiqueta = grups[grup]
+        for d in s["Data"]:
+            if d.get("Valor") is None:
+                continue
+            sortida.append(obs(f"ipc_{clau}", f"IPC, variació anual ({etiqueta})", "%", codi,
+                               nom_t, nivell, f"{d['Anyo']}-{d['FK_Periodo']:02d}",
+                               float(d["Valor"]), "INE: IPC",
+                               "https://www.ine.es/jaxiT3/Tabla.htm?t=76136", "Preus"))
+    return sortida
+
+
 # --- Idescat: El municipi en xifres ----------------------------------------
-EMEX_URL = "https://api.idescat.cat/emex/v1/dades.json?i=f406,f407,f14,f13&lang=ca"
-EMEX_NOMS = {"f406": ("emex_contractes", "Contractes de lloguer (Idescat)", "contractes"),
-             "f407": ("emex_lloguer", "Lloguer mitjà (Idescat)", "€/mes"),
-             "f14": ("emex_iniciats", "Habitatges iniciats (Idescat)", "habitatges"),
-             "f13": ("emex_hpo", "Iniciats de protecció oficial (Idescat)", "habitatges")}
+EMEX_BASE = "https://api.idescat.cat/emex/v1/dades.json?lang=ca&i="
+EMEX_URL = EMEX_BASE + "f406,f407,f14,f13"
+# indicador d'Idescat: (clau, nom, unitat, tema). Com a màxim 5 per petició.
+EMEX_NOMS = {
+    "f406": ("emex_contractes", "Contractes de lloguer (Idescat)", "contractes", "Habitatge"),
+    "f407": ("emex_lloguer", "Lloguer mitjà (Idescat)", "€/mes", "Habitatge"),
+    "f14": ("emex_iniciats", "Habitatges iniciats (Idescat)", "habitatges", "Habitatge"),
+    "f13": ("emex_hpo", "Iniciats de protecció oficial (Idescat)", "habitatges", "Habitatge"),
+    "f308": ("emex_atur", "Atur registrat", "persones", "Treball"),
+    "f377": ("emex_afiliats", "Afiliats a la Seguretat Social", "persones", "Treball"),
+    "f376": ("emex_pensio", "Pensió contributiva mitjana", "€", "Treball"),
+    "f321": ("emex_poblacio", "Població", "persones", "Població i renda"),
+    "f184": ("emex_estrangers", "Població de nacionalitat estrangera", "persones",
+             "Població i renda"),
+    "f7": ("emex_rfdb", "Renda disponible de les llars per habitant", "€", "Població i renda"),
+    "f10": ("emex_irpf", "Base imposable de l'IRPF per declarant", "€", "Població i renda"),
+}
+
+
+def periode_emex(r):
+    """'11/2026' és mensual; '2025/26' i '2026 (p)' es redueixen a l'any."""
+    r = str(r["content"] if isinstance(r, dict) else r)
+    m = re.match(r"(\d{2})/(\d{4})", r)
+    return f"{m[2]}-{m[1]}" if m else r[:4]
 
 
 def llista(x):
     return x if isinstance(x, list) else [x]
 
 
-def emex(dades=None):
+def emex(dades=None, url_base=EMEX_URL):
     # Cada nivell es demana per separat: barrejats, la llista de valors no és uniforme.
     if dades is None:
         sortida = []
         for tipus in ("cat", "com", "mun"):
             try:
-                sortida += emex(baixa_json(f"{EMEX_URL}&tipus={tipus}"))
+                sortida += emex(baixa_json(f"{url_base}&tipus={tipus}"))
             except Exception as e:
                 raise RuntimeError(f"nivell {tipus}: {type(e).__name__}: {e}") from e
         return sortida
@@ -194,16 +290,16 @@ def emex(dades=None):
     for ind in llista(dades["fitxes"]["indicadors"]["i"]):
         if ind["id"] not in EMEX_NOMS:
             continue
-        codi_ind, nom, unitat = EMEX_NOMS[ind["id"]]
-        periode = str(ind["r"]["content"] if isinstance(ind["r"], dict) else ind["r"])[:4]
+        codi_ind, nom, unitat, tema = EMEX_NOMS[ind["id"]]
+        periode = periode_emex(ind["r"])
         valors = [x for x in re.split(r"[,\s]+", str(ind["v"]).strip()) if x]
         if len(valors) != len(columnes):
             raise ValueError(f"Idescat {ind['id']}: {len(valors)} valors per a "
                              f"{len(columnes)} territoris. Inici: {str(ind['v'])[:80]!r}")
         for col, brut in zip(columnes, valors):
             v = num(brut)
-            # Una renda de zero vol dir que no hi ha dada.
-            if v is None or (ind["id"] == "f407" and v == 0):
+            # Un import de zero vol dir que no hi ha dada.
+            if v is None or (unitat.startswith("€") and v == 0):
                 continue
             ident, nom_t = str(col["id"]), col["content"]
             if str(col.get("scheme")) in ("ca", "cat") or nom_t == "Catalunya":
@@ -214,8 +310,18 @@ def emex(dades=None):
                 codi, nivell = "C" + ident, "com"
             sortida.append(obs(codi_ind, nom, unitat, codi, nom_t, nivell, periode, v,
                                "Idescat: El municipi en xifres",
-                               "https://www.idescat.cat/emex/"))
+                               "https://www.idescat.cat/emex/", tema))
     return sortida
 
 
-FONTS = {"obra_nova": obra_nova, "lloguer": lloguer, "ipv": ipv, "emex": emex}
+def emex_treball():
+    return emex(url_base=EMEX_BASE + "f308,f377,f376")
+
+
+def emex_poblacio():
+    return emex(url_base=EMEX_BASE + "f321,f184,f7,f10")
+
+
+FONTS = {"obra_nova": obra_nova, "lloguer": lloguer, "ipv": ipv, "emex": emex,
+         "atur_epa": atur_epa, "ipc": ipc, "emex_treball": emex_treball,
+         "emex_poblacio": emex_poblacio}
