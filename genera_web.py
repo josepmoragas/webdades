@@ -77,6 +77,28 @@ def ranquings(db):
     return [t for t in taules if t and t["files"]]
 
 
+def resum_diari(db, dies=7):
+    """Què ha canviat cada dia, agrupat per indicador."""
+    resum = {}
+    for data, tipus, indicador, periode, n, abans, ara, codi in db.execute(
+            "SELECT data,tipus,indicador,periode,COUNT(*),MAX(abans),MAX(ara),MAX(territori) "
+            "FROM novetats WHERE data IN (SELECT DISTINCT data FROM novetats "
+            "ORDER BY data DESC LIMIT ?) GROUP BY data,tipus,indicador,periode "
+            "ORDER BY data DESC, tipus, indicador, periode DESC", (dies,)):
+        item = {"tipus": tipus, "indicador": indicador, "periode": periode, "n": n}
+        # La xifra de referència és la de Catalunya, si en té.
+        cat = db.execute(
+            "SELECT v.valor,s.unitat FROM series s JOIN valors v ON v.serie=s.id "
+            "WHERE s.nom=? AND s.territori='CAT' AND v.periode=?", (indicador, periode)).fetchone()
+        if cat:
+            item["valor"], item["unitat"] = cat
+        if tipus == "revisió" and n == 1:
+            nom = db.execute("SELECT nom FROM territoris WHERE codi=?", (codi,)).fetchone()
+            item.update(abans=abans, ara=ara, territori=nom[0] if nom else codi)
+        resum.setdefault(data, []).append(item)
+    return [{"data": d, "items": i} for d, i in resum.items()]
+
+
 def escriu(ruta, contingut):
     with open(ruta, "w", encoding="utf-8") as f:
         json.dump(contingut, f, ensure_ascii=False, separators=(",", ":"))
@@ -98,12 +120,6 @@ def main(ruta="dades.db", desti="web"):
                            "tema": tema, "punts": punts})
         escriu(f"{desti}/dades/{codi}.json", series)
         territoris.append({"codi": codi, "nom": nom, "nivell": nivell})
-    noms = {t["codi"]: t["nom"] for t in territoris}
-    novetats = [dict(zip(("data", "tipus", "indicador", "territori", "periode", "abans", "ara"),
-                         (d, t, i, noms.get(c, c), p, a, b)))
-                for d, t, i, c, p, a, b in db.execute(
-                    "SELECT data,tipus,indicador,territori,periode,abans,ara FROM novetats "
-                    "ORDER BY data DESC, rowid DESC LIMIT 100")]
     ultimes = [{"indicador": n, "font": f, "periode": p} for n, f, p in db.execute(
         "SELECT s.nom, s.font, MAX(v.periode) FROM series s JOIN valors v ON v.serie=s.id "
         "GROUP BY s.grup, s.nom ORDER BY MAX(v.periode) DESC, s.nom")]
@@ -120,7 +136,7 @@ def main(ruta="dades.db", desti="web"):
             errors = f.read().splitlines()
     escriu(f"{desti}/index.json", {
         "actualitzat": datetime.now(timezone.utc).isoformat(timespec="minutes"),
-        "errors": errors, "territoris": territoris, "novetats": novetats, "ultimes": ultimes})
+        "errors": errors, "territoris": territoris, "resum": resum_diari(db), "ultimes": ultimes})
     db.close()
     print(f"Web generada a {desti}/ ({len(territoris)} territoris)")
 

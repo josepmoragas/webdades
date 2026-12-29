@@ -23,7 +23,7 @@ table{border-collapse:collapse;font-size:.9rem;width:100%}td,th{text-align:right
 button[aria-pressed=true]{background:var(--accent);color:var(--fons);border-color:var(--accent)}
 #r-min{min-width:0;flex:none;width:80px}.ample{overflow-x:auto;margin-bottom:12px}#r-files tr[data-codi]{cursor:pointer}#r-files tr[data-codi]:hover{color:var(--accent)}
 #noves{background:var(--caixa);border:1px solid var(--accent);border-radius:8px;padding:12px 16px;margin-top:16px}
-#noves h2{margin:0 0 6px;font-size:1rem}#noves ul{margin:6px 0;padding-left:20px;max-height:220px;overflow:auto}
+#noves h2{margin:0 0 6px;font-size:1rem}#noves ul{margin:6px 0;padding-left:20px;max-height:220px;overflow:auto}#noves h3{font-size:.95rem;margin:10px 0 0}
 button{cursor:pointer}article{cursor:pointer}article:hover{border-color:var(--accent)}
 label{display:flex;align-items:center;gap:6px}
 dialog{width:min(820px,94vw);max-height:90vh;background:var(--caixa);color:var(--text);border:1px solid var(--linia);border-radius:10px;padding:16px}
@@ -36,8 +36,9 @@ dialog::backdrop{background:#0009}
 <h1>Observatori de dades de Catalunya</h1>
 <p class="suau" id="estat">Carregant…</p>
 <section id="noves">
-  <h2>Dades noves</h2>
-  <ul id="novetats"></ul>
+  <h2>Resum de novetats</h2>
+  <div id="novetats"></div>
+  <div id="portals-nous"></div>
   <details><summary>Darrer període disponible de cada indicador</summary><ul id="ultimes"></ul></details>
 </section>
 <nav class="filtres"><button id="v-fitxa" aria-pressed="true">Fitxa per territori</button><button id="v-rank" aria-pressed="false">Rànquing</button><button id="v-portal" aria-pressed="false">Portal Transparència</button><button id="v-bcn" aria-pressed="false">Open Data BCN</button></nav>
@@ -215,6 +216,21 @@ $("v-rank").onclick=()=>vista("ranquing");
 $("v-portal").onclick=()=>{vista("portal"); triaPortal(false)};
 $("v-bcn").onclick=()=>{vista("bcn"); triaPortal(true)};
 let portal=[], totPortal=[], esBcn=false, quants=50;
+function resumPortals(){
+  const ahir=new Date(Date.now()-864e5).toISOString().slice(0,10);
+  const caixa=$("portals-nous"); caixa.replaceChildren();
+  for(const [nom,bcn] of [["Transparència Catalunya",false],["Open Data BCN",true]]){
+    const f=totPortal.filter(d=>d.id.startsWith("bcn:")===bcn&&(d.dades>=ahir||d.nou>=ahir));
+    const bloc=el("details"), llista=el("ul");
+    bloc.append(el("summary",`${nom}: ${f.length} conjunts actualitzats des d'ahir`), llista);
+    f.sort((a,b)=>Boolean(b.nou>=ahir)-Boolean(a.nou>=ahir)||a.categoria.localeCompare(b.categoria));
+    for(const d of f){
+      const li=el("li",d.categoria+": "), l=el("a",(d.nou>=ahir?"NOU · ":"")+d.nom);
+      l.href=d.url; l.target="_blank"; l.rel="noopener"; li.append(l); llista.append(li);
+    }
+    caixa.append(bloc);
+  }
+}
 // Les dues pestanyes comparteixen la mateixa taula; canvia el conjunt de files.
 function triaPortal(bcn){
   esBcn=bcn; quants=50; $("p-cerca").value="";
@@ -248,6 +264,7 @@ $("p-mes").onclick=()=>{quants+=100; pintaPortal()};
 (async()=>{
   totPortal=await (await fetch("portal.json",{cache:"no-cache"})).json();
   triaPortal(esBcn);
+  resumPortals();
 })().catch(e=>{$("p-info").textContent="No s'ha pogut carregar el catàleg: "+e.message});
 function filesRanquing(){
   const t=taules[$("r-taula").value], ordre=$("r-ordre").value, min=Number($("r-min").value)||0;
@@ -307,10 +324,23 @@ $("r-csv").onclick=()=>{
   $("estat").textContent="Última revisió de les fonts: "+new Date(index.actualitzat).toLocaleString("ca-ES")+
     (index.errors.length?". Han fallat: "+index.errors.join(", "):"");
   $("llista").replaceChildren(...index.territoris.map(t=>new Option(etiqueta(t))));
-  for(const n of index.novetats) $("novetats").append(el("li", n.tipus==="revisió"
-    ? `${n.data} · revisió de ${n.indicador}, ${n.territori}, ${n.periode}: ${fmt(n.abans)} → ${fmt(n.ara)}`
-    : `${n.data} · període nou: ${n.indicador}, ${n.periode}`));
-  if(!index.novetats.length) $("novetats").append(el("li","Cap període nou ni cap revisió des de la primera càrrega. Apareixeran aquí."));
+  const data = d => d.split("-").reverse().join("/");
+  index.resum.forEach((dia,i)=>{
+    const llista=el("ul");
+    for(const n of dia.items){
+      let text;
+      if(n.tipus==="període nou")
+        text=`${n.indicador}: nou període ${n.periode}`+(n.valor===undefined?"":`. Catalunya: ${fmt(n.valor)} ${n.unitat}`);
+      else if(n.n===1) text=`${n.indicador}: xifra revisada a ${n.territori}, ${n.periode} (${fmt(n.abans)} → ${fmt(n.ara)})`;
+      else text=`${n.indicador}: ${n.n} xifres revisades, ${n.periode}`;
+      llista.append(el("li",text));
+    }
+    // El dia més recent es veu obert; els anteriors, plegats.
+    const bloc=el("details"); bloc.open=i===0;
+    bloc.append(el("summary",`${data(dia.data)}: ${dia.items.length} novetats a les sèries`), llista);
+    $("novetats").append(bloc);
+  });
+  if(!index.resum.length) $("novetats").append(el("p","Sèries: cap període nou ni cap revisió des de la primera càrrega.","suau"));
   for(const u of index.ultimes) $("ultimes").append(el("li",`${u.indicador}: ${u.periode} (${u.font})`));
   const inici=index.territoris.find(t=>t.codi==="CAT")||index.territoris[0];
   if(inici) tria(inici);
