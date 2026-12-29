@@ -7,6 +7,7 @@ permissions:
   contents: write
   pages: write
   id-token: write
+  issues: write
 concurrency:
   group: recollida
 jobs:
@@ -25,6 +26,12 @@ jobs:
         run: python recull.py
         env:
           SOCRATA_TOKEN: ${{ secrets.SOCRATA_TOKEN }}
+      - name: Revisa el catàleg de Transparència
+        id: portal
+        continue-on-error: true
+        run: python portal.py
+        env:
+          SOCRATA_TOKEN: ${{ secrets.SOCRATA_TOKEN }}
       - name: Genera la web
         run: python genera_web.py
       - name: Desa l'històric
@@ -34,10 +41,17 @@ jobs:
           git config user.email "actions@users.noreply.github.com"
           git add dades.db ultima_execucio.txt
           git diff --cached --quiet || (git commit -m "Dades $(date +%F)" && git push)
+      - name: Envia l'avís
+        if: hashFiles('avis.md') != ''
+        run: |
+          printf '\n@%s\n' "$GITHUB_REPOSITORY_OWNER" >> avis.md
+          gh issue create --title "Dades actualitzades: $(date +%d/%m/%Y)" --body-file avis.md
+        env:
+          GH_TOKEN: ${{ github.token }}
       - uses: actions/upload-pages-artifact@v3
         with: {path: web}
       - id: publica
         uses: actions/deploy-pages@v4
       - name: Avisa si alguna font ha fallat
-        if: steps.recull.outcome == 'failure'
+        if: steps.recull.outcome == 'failure' || steps.portal.outcome == 'failure'
         run: exit 1
