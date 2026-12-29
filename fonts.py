@@ -1,6 +1,7 @@
 """Lectura de les fonts. Només fa servir la biblioteca estàndard de Python."""
 import json
 import os
+import re
 import time
 import urllib.parse
 import urllib.request
@@ -177,7 +178,12 @@ def llista(x):
 
 
 def emex(dades=None):
-    dades = baixa_json(EMEX_URL) if dades is None else dades
+    # Cada nivell es demana per separat: barrejats, la llista de valors no és uniforme.
+    if dades is None:
+        sortida = []
+        for tipus in ("cat", "com", "mun"):
+            sortida += emex(baixa_json(f"{EMEX_URL}&tipus={tipus}"))
+        return sortida
     columnes = llista(dades["cols"]["col"])
     sortida = []
     for ind in llista(dades["fitxes"]["indicadors"]["i"]):
@@ -185,15 +191,17 @@ def emex(dades=None):
             continue
         codi_ind, nom, unitat = EMEX_NOMS[ind["id"]]
         periode = str(ind["r"]["content"] if isinstance(ind["r"], dict) else ind["r"])[:4]
-        valors = str(ind["v"]).split(",")
+        valors = [x for x in re.split(r"[,\s]+", str(ind["v"]).strip()) if x]
         if len(valors) != len(columnes):
-            raise ValueError("Idescat: el nombre de valors no coincideix amb les columnes")
+            raise ValueError(f"Idescat {ind['id']}: {len(valors)} valors per a "
+                             f"{len(columnes)} territoris. Inici: {str(ind['v'])[:80]!r}")
         for col, brut in zip(columnes, valors):
             v = num(brut)
-            if v is None:
+            # Una renda de zero vol dir que no hi ha dada.
+            if v is None or (ind["id"] == "f407" and v == 0):
                 continue
             ident, nom_t = str(col["id"]), col["content"]
-            if str(col.get("scheme")) == "cat" or nom_t == "Catalunya":
+            if str(col.get("scheme")) in ("ca", "cat") or nom_t == "Catalunya":
                 codi, nivell = "CAT", "cat"
             elif len(ident) >= 5:
                 codi, nivell = ident[:5], "mun"

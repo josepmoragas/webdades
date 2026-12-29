@@ -19,22 +19,36 @@ article h2{font-size:1rem;margin:0}
 .xifra{font:600 1.8rem Georgia,serif}
 svg{width:100%;height:120px;display:block}
 .avis{border-left:3px solid var(--accent);padding-left:10px}
-table{border-collapse:collapse;font-size:.9rem}td{padding:2px 14px 2px 0;border-bottom:1px solid var(--linia)}
+table{border-collapse:collapse;font-size:.9rem;width:100%}td,th{text-align:right;padding:3px 8px;border-bottom:1px solid var(--linia)}td:first-child,th:first-child{text-align:left}
+#noves{background:var(--caixa);border:1px solid var(--accent);border-radius:8px;padding:12px 16px;margin-top:16px}
+#noves h2{margin:0 0 6px;font-size:1rem}#noves ul{margin:6px 0;padding-left:20px;max-height:220px;overflow:auto}
+button{cursor:pointer}article{cursor:pointer}article:hover{border-color:var(--accent)}
+label{display:flex;align-items:center;gap:6px}
+dialog{width:min(820px,94vw);max-height:90vh;background:var(--caixa);color:var(--text);border:1px solid var(--linia);border-radius:10px;padding:16px}
+dialog::backdrop{background:#0009}
+.gran{height:auto;aspect-ratio:700/300;touch-action:pan-y}.gran text{fill:var(--suau);font-size:12px}
 </style>
 </head>
 <body>
 <main>
 <h1>Observatori de dades: habitatge</h1>
 <p class="suau" id="estat">Carregant…</p>
-<details><summary>Novetats i revisions</summary><ul id="novetats"></ul></details>
+<section id="noves">
+  <h2>Dades noves</h2>
+  <ul id="novetats"></ul>
+  <details><summary>Darrer període disponible de cada indicador</summary><ul id="ultimes"></ul></details>
+</section>
 <div class="filtres">
   <input id="cerca" list="llista" placeholder="Cerca un municipi, comarca, Catalunya…" aria-label="Territori">
   <datalist id="llista"></datalist>
   <select id="indicador" aria-label="Indicador"></select>
+  <label>Des de <select id="des"></select></label>
+  <label>Fins a <select id="fins"></select></label>
   <button id="csv">Baixa CSV</button>
 </div>
 <h2 id="titol"></h2>
 <div id="series"></div>
+<dialog id="detall"></dialog>
 </main>
 <script>
 const $ = id => document.getElementById(id);
@@ -43,39 +57,94 @@ function el(tag, text, cls){const e=document.createElement(tag); if(text!=null)e
 let index, series=[], actual;
 const etiqueta = t => t.nom + (t.nivell==="com" ? " (comarca)" : t.nivell==="mun" ? " (" + t.codi + ")" : "");
 
+const NS="http://www.w3.org/2000/svg";
+function svgel(tag, attrs, text){const e=document.createElementNS(NS,tag); for(const k in attrs)e.setAttribute(k,attrs[k]); if(text!=null)e.textContent=text; return e}
+const signe = x => (x>0?"+":"")+fmt(x)+" %";
+// Variació respecte del mateix període de l'any anterior (calculada sobre tota la sèrie).
+function variacio(s, periode, valor){
+  if(s.unitat==="%") return null;
+  const abans=(Number(periode.slice(0,4))-1)+periode.slice(4), p=s.punts.find(p=>p[0]===abans);
+  if(!p||!p[1]) return null;
+  return {pct:(valor-p[1])/p[1]*100, base:p[1], periode:abans,
+          petita:(s.unitat==="habitatges"||s.unitat==="contractes")&&p[1]<20};
+}
+const enRang = s => s.punts.filter(p=>{const a=p[0].slice(0,4); return a>=$("des").value && a<=$("fins").value});
+
 function grafic(punts){
-  const ns="http://www.w3.org/2000/svg", svg=document.createElementNS(ns,"svg");
-  svg.setAttribute("viewBox","0 0 600 120"); svg.setAttribute("preserveAspectRatio","none");
+  const svg=svgel("svg",{viewBox:"0 0 600 120",preserveAspectRatio:"none"});
   const v=punts.map(p=>p[1]), min=Math.min(0,...v), max=Math.max(...v), rang=(max-min)||1;
-  const linia=document.createElementNS(ns,"polyline");
-  linia.setAttribute("points", punts.map((p,i)=>`${punts.length>1?i*600/(punts.length-1):300},${112-(p[1]-min)/rang*104}`).join(" "));
-  linia.setAttribute("fill","none"); linia.setAttribute("stroke","var(--accent)");
-  linia.setAttribute("stroke-width","2"); linia.setAttribute("vector-effect","non-scaling-stroke");
-  svg.append(linia); return svg;
+  svg.append(svgel("polyline",{points:punts.map((p,i)=>`${i*600/(punts.length-1)},${112-(p[1]-min)/rang*104}`).join(" "),
+    fill:"none",stroke:"var(--accent)","stroke-width":2,"vector-effect":"non-scaling-stroke"}));
+  return svg;
+}
+function graficGran(punts, unitat, lectura){
+  const svg=svgel("svg",{viewBox:"0 0 700 300",class:"gran"});
+  const v=punts.map(p=>p[1]), min=Math.min(0,...v), max=Math.max(0,...v), rang=(max-min)||1;
+  const x=i=>punts.length>1?60+i*625/(punts.length-1):372, y=n=>265-(n-min)/rang*250;
+  for(let k=0;k<=4;k++){const n=min+rang*k/4;
+    svg.append(svgel("line",{x1:60,x2:685,y1:y(n),y2:y(n),stroke:"var(--linia)"}),
+               svgel("text",{x:54,y:y(n)+4,"text-anchor":"end"},fmt(n)))}
+  const anys=[...new Set(punts.map(p=>p[0].slice(0,4)))], pas=Math.ceil(anys.length/8);
+  anys.forEach((a,k)=>{if(k%pas===0) svg.append(svgel("text",{x:x(punts.findIndex(p=>p[0].startsWith(a))),y:290,"text-anchor":"middle"},a))});
+  svg.append(svgel("polyline",{points:punts.map((p,i)=>`${x(i)},${y(p[1])}`).join(" "),fill:"none",stroke:"var(--accent)","stroke-width":2}));
+  const punt=svgel("circle",{r:5,fill:"var(--accent)"}); svg.append(punt);
+  const marca=i=>{punt.setAttribute("cx",x(i)); punt.setAttribute("cy",y(punts[i][1]));
+    lectura.textContent=`${punts[i][0]}: ${fmt(punts[i][1])} ${unitat}`};
+  const mou=e=>{const r=svg.getBoundingClientRect(), px=(e.clientX-r.left)*700/r.width;
+    marca(Math.max(0,Math.min(punts.length-1,Math.round((px-60)/625*(punts.length-1)))))};
+  svg.addEventListener("pointermove",mou); svg.addEventListener("pointerdown",mou);
+  marca(punts.length-1);
+  return svg;
+}
+function csv(llista, nom){
+  const q=s=>`"${String(s).replaceAll('"','""')}"`;
+  const files=[["territori","indicador","periode","valor","unitat","font","url"]];
+  for(const s of llista) for(const [p,v] of enRang(s)) files.push([actual.nom,s.nom,p,v,s.unitat,s.font,s.url]);
+  const a=el("a"); a.href=URL.createObjectURL(new Blob(["\ufeff"+files.map(f=>f.map(q).join(",")).join("\n")],{type:"text/csv"}));
+  a.download=nom; a.click();
+}
+function enllac(s){const l=el("a","Font: "+s.font); l.href=s.url; l.target="_blank"; l.rel="noopener"; l.addEventListener("click",e=>e.stopPropagation()); return l}
+function detall(s){
+  const d=$("detall"), punts=enRang(s), lectura=el("div","","xifra");
+  const tanca=el("button","Tanca"), baixa=el("button","Baixa CSV");
+  tanca.onclick=()=>d.close(); baixa.onclick=()=>csv([s],`${actual.codi}-indicador.csv`);
+  const t=el("table"), cap=el("tr");
+  for(const n of ["Període",s.unitat,"Variació anual","Any anterior"]) cap.append(el("th",n));
+  t.append(cap);
+  for(const [p,n] of [...punts].reverse()){
+    const r=variacio(s,p,n), tr=el("tr");
+    tr.append(el("td",p), el("td",fmt(n)), el("td",r?signe(r.pct)+(r.petita?" (base petita)":""):"–"), el("td",r?fmt(r.base):"–"));
+    t.append(tr);
+  }
+  d.replaceChildren(tanca, el("h2",`${s.nom} · ${actual.nom}`), lectura, graficGran(punts,s.unitat,lectura), t, baixa, " ", enllac(s));
+  d.showModal(); d.scrollTop=0;
 }
 function pinta(){
   const caixa=$("series"); caixa.replaceChildren();
   const tria=$("indicador").value;
   for(const s of series.filter(s=>!tria||s.nom===tria)){
-    const a=el("article"), [periode,valor]=s.punts[s.punts.length-1];
+    const punts=enRang(s); if(!punts.length) continue;
+    const a=el("article"), [periode,valor]=punts[punts.length-1];
     a.append(el("h2",s.nom));
     const x=el("div"); x.append(el("span",fmt(valor)+" "+s.unitat,"xifra"), el("span"," · "+periode,"suau")); a.append(x);
-    const r=s.variacio;
+    const r=variacio(s,periode,valor);
     if(r){
-      a.append(el("div",`${r.pct>0?"+":""}${fmt(r.pct)} % respecte de ${r.periode_base} (${fmt(r.base)})`));
-      if(r.base_petita) a.append(el("div","Atenció: base petita, el percentatge pot enganyar.","avis"));
+      a.append(el("div",`${signe(r.pct)} respecte de ${r.periode} (${fmt(r.base)})`));
+      if(r.petita) a.append(el("div","Atenció: base petita, el percentatge pot enganyar.","avis"));
     }
-    if(s.punts.length>1) a.append(grafic(s.punts));
-    a.append(el("small",`${s.punts[0][0]} – ${periode}`));
-    const d=el("details"), t=el("table"); d.append(el("summary","Totes les xifres"),t);
-    for(const [p,n] of [...s.punts].reverse()){const tr=el("tr"); tr.append(el("td",p),el("td",fmt(n))); t.append(tr)}
-    const f=el("div"), l=el("a","Font: "+s.font); l.href=s.url; l.target="_blank"; l.rel="noopener"; f.append(l);
-    a.append(d,f); caixa.append(a);
+    if(punts.length>1) a.append(grafic(punts), el("small",`${punts[0][0]} – ${periode}`));
+    const f=el("div"), b=el("button","Veure detall"); f.append(b," ",enllac(s)); a.append(f);
+    a.addEventListener("click",()=>detall(s));
+    caixa.append(a);
   }
+  if(!caixa.children.length) caixa.append(el("p","No hi ha dades d'aquest territori per als anys triats.","suau"));
 }
 async function tria(t){
   actual=t; series=await (await fetch(`dades/${t.codi}.json`,{cache:"no-cache"})).json();
   $("titol").textContent=t.nom;
+  const anys=[...new Set(series.flatMap(s=>s.punts.map(p=>p[0].slice(0,4))))].sort();
+  for(const id of ["des","fins"]) $(id).replaceChildren(...anys.map(a=>new Option(a,a)));
+  $("des").value=anys[0]; $("fins").value=anys[anys.length-1];
   $("indicador").replaceChildren(new Option("Tots els indicadors",""), ...series.map(s=>new Option(s.nom,s.nom)));
   pinta();
 }
@@ -85,13 +154,12 @@ $("cerca").addEventListener("change",e=>{
   if(t) tria(t);
 });
 $("indicador").addEventListener("change",pinta);
-$("csv").addEventListener("click",()=>{
-  const q=s=>`"${String(s).replaceAll('"','""')}"`;
-  const files=[["territori","indicador","periode","valor","unitat","font","url"]];
-  for(const s of series) for(const [p,v] of s.punts) files.push([actual.nom,s.nom,p,v,s.unitat,s.font,s.url]);
-  const a=el("a"); a.href=URL.createObjectURL(new Blob(["\ufeff"+files.map(f=>f.map(q).join(",")).join("\n")],{type:"text/csv"}));
-  a.download=`habitatge-${actual.codi}.csv`; a.click();
+for(const id of ["des","fins"]) $(id).addEventListener("change",()=>{
+  if($("des").value>$("fins").value) $(id==="des"?"fins":"des").value=$(id).value;
+  pinta();
 });
+$("csv").addEventListener("click",()=>{const tria=$("indicador").value;
+  csv(series.filter(s=>!tria||s.nom===tria),`habitatge-${actual.codi}.csv`)});
 (async()=>{
   index=await (await fetch("index.json",{cache:"no-cache"})).json();
   $("estat").textContent="Última revisió de les fonts: "+new Date(index.actualitzat).toLocaleString("ca-ES")+
@@ -100,7 +168,8 @@ $("csv").addEventListener("click",()=>{
   for(const n of index.novetats) $("novetats").append(el("li", n.tipus==="revisió"
     ? `${n.data} · revisió de ${n.indicador}, ${n.territori}, ${n.periode}: ${fmt(n.abans)} → ${fmt(n.ara)}`
     : `${n.data} · període nou: ${n.indicador}, ${n.periode}`));
-  if(!index.novetats.length) $("novetats").append(el("li","Encara no n'hi ha."));
+  if(!index.novetats.length) $("novetats").append(el("li","Cap període nou ni cap revisió des de la primera càrrega. Apareixeran aquí."));
+  for(const u of index.ultimes) $("ultimes").append(el("li",`${u.indicador}: ${u.periode} (${u.font})`));
   const inici=index.territoris.find(t=>t.codi==="CAT")||index.territoris[0];
   if(inici) tria(inici);
 })().catch(e=>{$("estat").textContent="No s'han pogut carregar les dades: "+e.message});
