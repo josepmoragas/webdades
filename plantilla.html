@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="ca">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Observatori de dades: habitatge</title>
+<style>
+:root{--fons:#faf9f6;--text:#1d1d1b;--suau:#6b6a65;--linia:#dedbd2;--accent:#a3311f;--caixa:#fff}
+@media(prefers-color-scheme:dark){:root{--fons:#161615;--text:#ecebe6;--suau:#a09e97;--linia:#38372f;--accent:#f08a75;--caixa:#1f1f1d}}
+body{margin:0;background:var(--fons);color:var(--text);font:16px/1.5 system-ui,sans-serif}
+main{max-width:860px;margin:auto;padding:24px 16px}
+h1{font:600 1.9rem Georgia,serif;margin:0}
+a{color:var(--accent)} small,.suau{color:var(--suau)}
+.filtres{display:flex;gap:8px;flex-wrap:wrap;margin:20px 0}
+input,select,button{font:inherit;padding:8px;background:var(--caixa);color:var(--text);border:1px solid var(--linia);border-radius:6px}
+input{flex:1;min-width:200px}
+article{background:var(--caixa);border:1px solid var(--linia);border-radius:8px;padding:16px;margin-bottom:12px}
+article h2{font-size:1rem;margin:0}
+.xifra{font:600 1.8rem Georgia,serif}
+svg{width:100%;height:120px;display:block}
+.avis{border-left:3px solid var(--accent);padding-left:10px}
+table{border-collapse:collapse;font-size:.9rem}td{padding:2px 14px 2px 0;border-bottom:1px solid var(--linia)}
+</style>
+</head>
+<body>
+<main>
+<h1>Observatori de dades: habitatge</h1>
+<p class="suau" id="estat">Carregant…</p>
+<details><summary>Novetats i revisions</summary><ul id="novetats"></ul></details>
+<div class="filtres">
+  <input id="cerca" list="llista" placeholder="Cerca un municipi, comarca, Catalunya…" aria-label="Territori">
+  <datalist id="llista"></datalist>
+  <select id="indicador" aria-label="Indicador"></select>
+  <button id="csv">Baixa CSV</button>
+</div>
+<h2 id="titol"></h2>
+<div id="series"></div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const fmt = v => v.toLocaleString("ca-ES", {maximumFractionDigits: 1});
+function el(tag, text, cls){const e=document.createElement(tag); if(text!=null)e.textContent=text; if(cls)e.className=cls; return e}
+let index, series=[], actual;
+const etiqueta = t => t.nom + (t.nivell==="com" ? " (comarca)" : t.nivell==="mun" ? " (" + t.codi + ")" : "");
+
+function grafic(punts){
+  const ns="http://www.w3.org/2000/svg", svg=document.createElementNS(ns,"svg");
+  svg.setAttribute("viewBox","0 0 600 120"); svg.setAttribute("preserveAspectRatio","none");
+  const v=punts.map(p=>p[1]), min=Math.min(0,...v), max=Math.max(...v), rang=(max-min)||1;
+  const linia=document.createElementNS(ns,"polyline");
+  linia.setAttribute("points", punts.map((p,i)=>`${punts.length>1?i*600/(punts.length-1):300},${112-(p[1]-min)/rang*104}`).join(" "));
+  linia.setAttribute("fill","none"); linia.setAttribute("stroke","var(--accent)");
+  linia.setAttribute("stroke-width","2"); linia.setAttribute("vector-effect","non-scaling-stroke");
+  svg.append(linia); return svg;
+}
+function pinta(){
+  const caixa=$("series"); caixa.replaceChildren();
+  const tria=$("indicador").value;
+  for(const s of series.filter(s=>!tria||s.nom===tria)){
+    const a=el("article"), [periode,valor]=s.punts[s.punts.length-1];
+    a.append(el("h2",s.nom));
+    const x=el("div"); x.append(el("span",fmt(valor)+" "+s.unitat,"xifra"), el("span"," · "+periode,"suau")); a.append(x);
+    const r=s.variacio;
+    if(r){
+      a.append(el("div",`${r.pct>0?"+":""}${fmt(r.pct)} % respecte de ${r.periode_base} (${fmt(r.base)})`));
+      if(r.base_petita) a.append(el("div","Atenció: base petita, el percentatge pot enganyar.","avis"));
+    }
+    if(s.punts.length>1) a.append(grafic(s.punts));
+    a.append(el("small",`${s.punts[0][0]} – ${periode}`));
+    const d=el("details"), t=el("table"); d.append(el("summary","Totes les xifres"),t);
+    for(const [p,n] of [...s.punts].reverse()){const tr=el("tr"); tr.append(el("td",p),el("td",fmt(n))); t.append(tr)}
+    const f=el("div"), l=el("a","Font: "+s.font); l.href=s.url; l.target="_blank"; l.rel="noopener"; f.append(l);
+    a.append(d,f); caixa.append(a);
+  }
+}
+async function tria(t){
+  actual=t; series=await (await fetch(`dades/${t.codi}.json`,{cache:"no-cache"})).json();
+  $("titol").textContent=t.nom;
+  $("indicador").replaceChildren(new Option("Tots els indicadors",""), ...series.map(s=>new Option(s.nom,s.nom)));
+  pinta();
+}
+$("cerca").addEventListener("change",e=>{
+  const q=e.target.value.trim().toLowerCase();
+  const t=index.territoris.find(t=>etiqueta(t).toLowerCase()===q||t.nom.toLowerCase()===q);
+  if(t) tria(t);
+});
+$("indicador").addEventListener("change",pinta);
+$("csv").addEventListener("click",()=>{
+  const q=s=>`"${String(s).replaceAll('"','""')}"`;
+  const files=[["territori","indicador","periode","valor","unitat","font","url"]];
+  for(const s of series) for(const [p,v] of s.punts) files.push([actual.nom,s.nom,p,v,s.unitat,s.font,s.url]);
+  const a=el("a"); a.href=URL.createObjectURL(new Blob(["\ufeff"+files.map(f=>f.map(q).join(",")).join("\n")],{type:"text/csv"}));
+  a.download=`habitatge-${actual.codi}.csv`; a.click();
+});
+(async()=>{
+  index=await (await fetch("index.json",{cache:"no-cache"})).json();
+  $("estat").textContent="Última revisió de les fonts: "+new Date(index.actualitzat).toLocaleString("ca-ES")+
+    (index.errors.length?". Han fallat: "+index.errors.join(", "):"");
+  $("llista").replaceChildren(...index.territoris.map(t=>new Option(etiqueta(t))));
+  for(const n of index.novetats) $("novetats").append(el("li", n.tipus==="revisió"
+    ? `${n.data} · revisió de ${n.indicador}, ${n.territori}, ${n.periode}: ${fmt(n.abans)} → ${fmt(n.ara)}`
+    : `${n.data} · període nou: ${n.indicador}, ${n.periode}`));
+  if(!index.novetats.length) $("novetats").append(el("li","Encara no n'hi ha."));
+  const inici=index.territoris.find(t=>t.codi==="CAT")||index.territoris[0];
+  if(inici) tria(inici);
+})().catch(e=>{$("estat").textContent="No s'han pogut carregar les dades: "+e.message});
+</script>
+</body>
+</html>
