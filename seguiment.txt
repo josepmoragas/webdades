@@ -2,6 +2,7 @@
 #   - el codi d'un conjunt de dades (surt al final de la seva adreça, p. ex. j8h8-vxug)
 #   - el nom d'una categoria sencera, tal com surt al web (p. ex. Habitatge)
 #   - la paraula "nous", per saber quan es publica un conjunt que no hi era
+# Per a Open Data BCN, posa bcn: al davant (bcn:nom-del-conjunt o bcn:Categoria).
 # Una categoria sencera pot generar avisos cada dia.
 
 nous

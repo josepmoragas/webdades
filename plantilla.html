@@ -40,11 +40,12 @@ dialog::backdrop{background:#0009}
   <ul id="novetats"></ul>
   <details><summary>Darrer període disponible de cada indicador</summary><ul id="ultimes"></ul></details>
 </section>
-<nav class="filtres"><button id="v-fitxa" aria-pressed="true">Fitxa per territori</button><button id="v-rank" aria-pressed="false">Rànquing</button><button id="v-portal" aria-pressed="false">Portal Transparència</button></nav>
+<nav class="filtres"><button id="v-fitxa" aria-pressed="true">Fitxa per territori</button><button id="v-rank" aria-pressed="false">Rànquing</button><button id="v-portal" aria-pressed="false">Portal Transparència</button><button id="v-bcn" aria-pressed="false">Open Data BCN</button></nav>
 <section id="portal" hidden>
   <div class="filtres">
     <input id="p-cerca" placeholder="Cerca un conjunt de dades…" aria-label="Cerca">
     <select id="p-cat" aria-label="Categoria"></select>
+    <select id="p-freq" aria-label="Freqüència declarada"></select>
   </div>
   <p class="suau" id="p-info"></p>
   <div class="ample"><table id="p-files"></table></div>
@@ -204,37 +205,49 @@ for(const id of ["des","fins"]) $(id).addEventListener("change",()=>{
 $("csv").addEventListener("click",()=>csv(visibles(),`dades-${actual.codi}.csv`));
 let taules=[], tots=false;
 function vista(quina){
-  for(const [id,v] of [["fitxa","v-fitxa"],["ranquing","v-rank"],["portal","v-portal"]]){
-    $(id).hidden=id!==quina; $(v).setAttribute("aria-pressed",id===quina);
-  }
+  $("fitxa").hidden=quina!=="fitxa"; $("ranquing").hidden=quina!=="ranquing";
+  $("portal").hidden=quina!=="portal"&&quina!=="bcn";
+  for(const [q,v] of [["fitxa","v-fitxa"],["ranquing","v-rank"],["portal","v-portal"],["bcn","v-bcn"]])
+    $(v).setAttribute("aria-pressed",q===quina);
 }
 $("v-fitxa").onclick=()=>vista("fitxa");
 $("v-rank").onclick=()=>vista("ranquing");
-$("v-portal").onclick=()=>vista("portal");
-let portal=[], quants=50;
+$("v-portal").onclick=()=>{vista("portal"); triaPortal(false)};
+$("v-bcn").onclick=()=>{vista("bcn"); triaPortal(true)};
+let portal=[], totPortal=[], esBcn=false, quants=50;
+// Les dues pestanyes comparteixen la mateixa taula; canvia el conjunt de files.
+function triaPortal(bcn){
+  esBcn=bcn; quants=50; $("p-cerca").value="";
+  portal=totPortal.filter(d=>d.id.startsWith("bcn:")===bcn);
+  const cats=[...new Set(portal.map(d=>d.categoria))].sort();
+  $("p-cat").replaceChildren(new Option("Totes les categories",""), ...cats.map(c=>new Option(c,c)));
+  const freqs=[...new Set(portal.map(d=>d.frequencia).filter(Boolean))].sort();
+  $("p-freq").replaceChildren(new Option("Totes les freqüències",""),
+    ...freqs.map(f=>new Option(`${f} (${portal.filter(d=>d.frequencia===f).length})`,f)));
+  pintaPortal();
+}
 function pintaPortal(){
-  const q=$("p-cerca").value.trim().toLowerCase(), c=$("p-cat").value;
-  const f=portal.filter(d=>(!c||d.categoria===c)&&(!q||(d.nom+" "+d.id).toLowerCase().includes(q)));
+  const q=$("p-cerca").value.trim().toLowerCase(), c=$("p-cat").value, fr=$("p-freq").value;
+  const f=portal.filter(d=>(!c||d.categoria===c)&&(!fr||d.frequencia===fr)&&(!q||(d.nom+" "+d.id).toLowerCase().includes(q)));
   $("p-info").textContent=`${f.length} conjunts, primer els actualitzats més recentment. `+
-    "La data diu quan s'ha tocat el fitxer, no quin període cobreixen les dades.";
+    (esBcn?"La data és la de l'últim canvi a la fitxa, no el període que cobreixen les dades."
+         :"La data diu quan s'ha tocat el fitxer, no quin període cobreixen les dades.");
   const cap=el("tr");
-  for(const n of ["Conjunt de dades","Categoria","Codi","Actualitzat"]) cap.append(el("th",n));
+  for(const n of ["Conjunt de dades","Categoria","Codi","Freqüència","Actualitzat"]) cap.append(el("th",n));
   $("p-files").replaceChildren(cap);
   for(const d of f.slice(0,quants)){
     const tr=el("tr"), td=el("td"), l=el("a",(d.nou?"NOU · ":"")+d.nom);
     l.href=d.url; l.target="_blank"; l.rel="noopener"; td.append(l);
-    tr.append(td, el("td",d.categoria), el("td",d.id), el("td",d.dades));
+    tr.append(td, el("td",d.categoria), el("td",d.id.replace("bcn:","")), el("td",d.frequencia||"–"), el("td",d.dades));
     $("p-files").append(tr);
   }
   $("p-mes").hidden=f.length<=quants;
 }
-for(const id of ["p-cerca","p-cat"]) $(id).addEventListener("input",()=>{quants=50; pintaPortal()});
+for(const id of ["p-cerca","p-cat","p-freq"]) $(id).addEventListener("input",()=>{quants=50; pintaPortal()});
 $("p-mes").onclick=()=>{quants+=100; pintaPortal()};
 (async()=>{
-  portal=await (await fetch("portal.json",{cache:"no-cache"})).json();
-  const cats=[...new Set(portal.map(d=>d.categoria))].sort();
-  $("p-cat").replaceChildren(new Option("Totes les categories",""), ...cats.map(c=>new Option(c,c)));
-  pintaPortal();
+  totPortal=await (await fetch("portal.json",{cache:"no-cache"})).json();
+  triaPortal(esBcn);
 })().catch(e=>{$("p-info").textContent="No s'ha pogut carregar el catàleg: "+e.message});
 function filesRanquing(){
   const t=taules[$("r-taula").value], ordre=$("r-ordre").value, min=Number($("r-min").value)||0;

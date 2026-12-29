@@ -110,8 +110,9 @@ def main(ruta="dades.db", desti="web"):
     escriu(f"{desti}/ranquing.json", ranquings(db))
     portal = []
     if db.execute("SELECT 1 FROM sqlite_master WHERE name='portal'").fetchone():
-        portal = [dict(zip(("id", "nom", "categoria", "dades", "url", "nou"), f)) for f in
-                  db.execute("SELECT * FROM portal ORDER BY dades DESC, nom")]
+        cursor = db.execute("SELECT * FROM portal ORDER BY dades DESC, nom")
+        columnes = [c[0] for c in cursor.description]
+        portal = [dict(zip(columnes, f)) for f in cursor]
     escriu(f"{desti}/portal.json", portal)
     errors = []
     if os.path.exists("errors.txt"):
