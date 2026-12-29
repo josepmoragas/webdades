@@ -39,7 +39,7 @@ def main(ruta="dades.db", desti="web"):
     errors = []
     if os.path.exists("errors.txt"):
         with open("errors.txt", encoding="utf-8") as f:
-            errors = f.read().split()
+            errors = f.read().splitlines()
     escriu(f"{desti}/index.json", {
         "actualitzat": datetime.now(timezone.utc).isoformat(timespec="minutes"),
         "errors": errors, "territoris": territoris, "novetats": novetats, "ultimes": ultimes})

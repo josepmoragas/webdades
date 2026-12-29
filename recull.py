@@ -70,7 +70,7 @@ def main(ruta="dades.db"):
             print(f"OK     {grup}: {len(dades)} dades llegides")
         except Exception as e:
             db.rollback()
-            errors.append(grup)
+            errors.append(f"{grup} ({type(e).__name__}: {e})"[:250].replace("\n", " "))
             print(f"ERROR  {grup}: {type(e).__name__}: {e}")
     db.close()
     with open("errors.txt", "w", encoding="utf-8") as f:

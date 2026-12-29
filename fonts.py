@@ -182,9 +182,14 @@ def emex(dades=None):
     if dades is None:
         sortida = []
         for tipus in ("cat", "com", "mun"):
-            sortida += emex(baixa_json(f"{EMEX_URL}&tipus={tipus}"))
+            try:
+                sortida += emex(baixa_json(f"{EMEX_URL}&tipus={tipus}"))
+            except Exception as e:
+                raise RuntimeError(f"nivell {tipus}: {type(e).__name__}: {e}") from e
         return sortida
-    columnes = llista(dades["cols"]["col"])
+    # "cols" pot venir a l'arrel o dins de "fitxes".
+    cols = dades.get("cols") or dades["fitxes"]["cols"]
+    columnes = llista(cols["col"])
     sortida = []
     for ind in llista(dades["fitxes"]["indicadors"]["i"]):
         if ind["id"] not in EMEX_NOMS:
